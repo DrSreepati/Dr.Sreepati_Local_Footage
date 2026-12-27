@@ -22,6 +22,10 @@ on:
         type: choice
         options: ["", "oil", "graphic_novel"]
         default: ""
+      audio_only:
+        description: "Audio only: skip the video, just narration.wav + subtitles.srt"
+        type: boolean
+        default: false
 
 permissions:
   contents: write   # commit data/history.json
@@ -42,6 +46,7 @@ jobs:
           HAS_LLM: ${{ secrets.GEMINI_API_KEY != '' || secrets.GROQ_API_KEY != '' || secrets.OPENROUTER_API_KEY != '' }}
           HAS_YT: ${{ secrets.YT_REFRESH_TOKEN != '' }}
           WANT_UPLOAD: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
+          WANT_AUDIO_ONLY: ${{ inputs.audio_only }}
         run: |
           if [ "$HAS_LLM" != "true" ]; then
             echo "::notice::No LLM key set yet (see SETUP.md). Skipping."
@@ -52,6 +57,11 @@ jobs:
             echo "upload=true" >> "$GITHUB_OUTPUT"
           else
             echo "upload=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$WANT_AUDIO_ONLY" = "true" ]; then
+            echo "audio_only=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "audio_only=false" >> "$GITHUB_OUTPUT"
           fi
 
       - uses: actions/checkout@v4
@@ -102,6 +112,7 @@ jobs:
           YT_CLIENT_SECRET: ${{ secrets.YT_CLIENT_SECRET }}
           YT_REFRESH_TOKEN: ${{ secrets.YT_REFRESH_TOKEN }}
           RENDER_WORKERS: "3"
+          AUDIO_ONLY: ${{ steps.setup.outputs.audio_only }}
         run: |
           set -o pipefail
           FLAGS=""
@@ -109,6 +120,9 @@ jobs:
           python run.py $FLAGS 2>&1 | tee run.log
           OUT=$(ls -d out/*/ | tail -1)
           echo "out_dir=$OUT" >> "$GITHUB_OUTPUT"
+          if [ "${{ steps.setup.outputs.audio_only }}" = "true" ]; then
+            exit 0   # narration.wav + subtitles.srt + title.txt are in the audio-N artifact
+          fi
           # flat folder for the download
           mkdir -p release
           cp "$OUT"final.mp4 release/video.mp4
@@ -126,7 +140,7 @@ jobs:
 
       - name: Upload video package (manual-upload mode)
         id: package
-        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.upload != 'true'
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.upload != 'true' && steps.setup.outputs.audio_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: video-${{ github.run_number }}
@@ -136,7 +150,7 @@ jobs:
 
       - name: Upload editing kit (scene clips + clean narration)
         id: kit
-        if: steps.setup.outputs.ready == 'true' && steps.produce.outputs.out_dir != ''
+        if: steps.setup.outputs.ready == 'true' && steps.produce.outputs.out_dir != '' && steps.setup.outputs.audio_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: editing-kit-${{ github.run_number }}
@@ -151,17 +165,31 @@ jobs:
             ${{ steps.produce.outputs.out_dir }}assets/*.jpg
             ${{ steps.produce.outputs.out_dir }}assets/*.png
 
+      - name: Upload audio package (audio-only run)
+        id: audio
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.audio_only == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-${{ github.run_number }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            ${{ steps.produce.outputs.out_dir }}narration.wav
+            ${{ steps.produce.outputs.out_dir }}subtitles.srt
+            ${{ steps.produce.outputs.out_dir }}title.txt
+
       - name: Save history
         if: steps.setup.outputs.ready == 'true'
         run: |
           git config user.name "video-bot"
           git config user.email "video-bot@users.noreply.github.com"
           git add -A data
-          git commit -m "history: $(cat release/title.txt)" || true
+          TITLE=$(cat release/title.txt 2>/dev/null || cat out/*/title.txt 2>/dev/null | tail -1 || echo "run")
+          git commit -m "history: $TITLE" || true
           git pull --rebase -q && git push
 
       - name: Notify (opens an issue, GitHub e-mails you)
-        if: steps.setup.outputs.ready == 'true'
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.audio_only != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -192,6 +220,25 @@ jobs:
             echo "Close this issue once the video is published."
           } > body.md
           gh issue create --title "Ready: $TITLE" --body-file body.md
+
+      - name: Notify audio-only run (opens an issue)
+        if: steps.setup.outputs.ready == 'true' && steps.setup.outputs.audio_only == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          AUDIO_URL: ${{ steps.audio.outputs.artifact-url }}
+        run: |
+          R=${{ steps.produce.outputs.out_dir }}result.json
+          TITLE=$(jq -r .title "$R")
+          {
+            echo "**$TITLE** - audio only ($(jq -r .duration_min "$R") min)."
+            echo
+            echo "### Download"
+            echo "${AUDIO_URL:-$RUN_URL} (zip with narration.wav + subtitles.srt; kept 14 days)"
+            echo
+            echo "Close this issue once the audio is downloaded."
+          } > body.md
+          gh issue create --title "Audio ready: $TITLE" --body-file body.md
 
       - name: Keep logs for debugging
         if: always() && steps.setup.outputs.ready == 'true'
