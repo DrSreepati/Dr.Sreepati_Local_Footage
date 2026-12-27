@@ -1,12 +1,14 @@
+# v2 (Dec 27, 2026) - multi-voice input + SRT output. If this line is NOT at
+# the top of your file, you are still on v1 (single voice "Charon").
 name: Bangla narration
 
 on:
   workflow_dispatch:
     inputs:
-      voice:
-        description: "Gemini voice name (Charon, Kore, Sadaltager, Sulafat, ...)"
+      voices:
+        description: "One or more Gemini voices, comma-separated (e.g. Despina or Despina, Gacrux, Kore)"
         required: false
-        default: "Charon"
+        default: "Despina, Gacrux, Rasalgethi, Vindemiatrix"
 
 permissions:
   contents: read
@@ -14,7 +16,7 @@ permissions:
 jobs:
   narrate:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -29,7 +31,7 @@ jobs:
         run: python scripts/bangla_narrate.py
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          VOICE: ${{ github.event.inputs.voice }}
+          VOICES: ${{ github.event.inputs.voices }}
 
       - name: Upload narration
         uses: actions/upload-artifact@v4
