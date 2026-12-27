@@ -17,12 +17,15 @@ import logging
 import os
 import random
 import re
+import subprocess
 import time
 from pathlib import Path
 
 import numpy as np
 import requests
 from PIL import Image
+
+from . import ROOT
 
 log = logging.getLogger(__name__)
 # Wikimedia throttles clients that do not identify themselves with a contact URL
@@ -97,9 +100,33 @@ class Fetcher:
         self._ai_off = False
         self._ai_errors = 0
 
-    def fetch(self, shot: dict, seconds: float) -> dict:
+        # pictures and video clips the creator committed under data/user-images/
+        # take over every planned visual (except verse-card backgrounds), in filename order
+        udir = ROOT / "data" / "user-images"
+        self.user_images = (sorted(p for p in udir.glob("*")
+                                   if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp",
+                                                           ".mp4", ".m4v", ".webm", ".mov"))
+                            if udir.is_dir() else [])
+        self._user_i = 0
+        if self.user_images:
+            log.info("user assets: %d in data/user-images/ (images and video clips, in filename order) "
+                     "-> they replace all planned visuals", len(self.user_images))
+
+    def fetch(self, shot: dict, seconds: float, user_image: bool = True) -> dict:
         """shot: {"source": "art"|"film"|"stock", "query": ..., "stock": fallback stock query}.
         Old plans with {"commons", "stock", "prefer"} still work."""
+        if user_image and self.user_images:
+            while self._user_i < len(self.user_images):
+                p = self.user_images[self._user_i]
+                self._user_i += 1
+                if p.suffix.lower() in (".mp4", ".m4v", ".webm", ".mov"):
+                    return {**self._user_video(p), "query": shot.get("query", "")}
+                with Image.open(p) as im:
+                    w, h = im.size
+                return {"kind": "image", "path": str(p), "source": "user",
+                        "query": shot.get("query", ""), "aspect": w / h}
+            log.warning("user assets exhausted -> automatic visuals for the remaining shots")
+            self.user_images = []
         src = shot.get("source") or ("art" if shot.get("prefer") == "commons" else "ai")
         q = shot.get("query") or shot.get("commons") or shot.get("stock")
         art_q = shot.get("art") or shot.get("commons") or (q if src == "art" else None)
@@ -143,6 +170,25 @@ class Fetcher:
             self.stats.setdefault("reused", [0, 0])[0] += 1
             return dict(random.choice(self.pool), source="reused")
         return self._placeholder(shot, seconds)
+
+    @staticmethod
+    def _user_video(p: Path) -> dict:
+        """A clip the creator committed: play it from the start; the renderer
+        loops it (stream_loop) when the narration shot is longer than the clip,
+        and frames narrow clips as a card over a blurred background, wide ones
+        full-screen, exactly like a stock clip."""
+        a = 16 / 9
+        try:
+            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "stream=width,height",
+                                "-of", "csv=p=0", str(p)],
+                               capture_output=True, text=True, timeout=30)
+            w, h = (int(float(x)) for x in r.stdout.strip().split(",")[:2])
+            if w and h:
+                a = w / h
+        except Exception as e:  # probe failed: assume 16:9, the renderer still plays it
+            log.warning("could not probe user clip %s (%s), assuming 16:9", p.name, e)
+        return {"kind": "video", "path": str(p), "source": "user", "ss": 0.0, "aspect": a}
 
     def _providers(self, kind):
         enabled = self.cfg["visuals"]["providers"]
