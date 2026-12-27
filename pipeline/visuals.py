@@ -109,6 +109,15 @@ class Fetcher:
                             if udir.is_dir() else [])
         self._user_i = 0
         if self.user_images:
+            ok = []
+            for p in self.user_images:
+                if p.suffix.lower() in (".mp4", ".m4v", ".webm", ".mov") and self._video_dims(p) == (0, 0):
+                    log.warning("skipping unreadable user clip %s (corrupt upload or a codec the runner cannot decode) "
+                                "-> the next clip moves up in the sequence", p.name)
+                else:
+                    ok.append(p)
+            self.user_images = ok
+        if self.user_images:
             log.info("user assets: %d in data/user-images/ (images and video clips, in filename order) "
                      "-> they replace all planned visuals", len(self.user_images))
 
@@ -172,23 +181,29 @@ class Fetcher:
         return self._placeholder(shot, seconds)
 
     @staticmethod
-    def _user_video(p: Path) -> dict:
-        """A clip the creator committed: play it from the start; the renderer
-        loops it (stream_loop) when the narration shot is longer than the clip,
-        and frames narrow clips as a card over a blurred background, wide ones
-        full-screen, exactly like a stock clip."""
-        a = 16 / 9
+    def _video_dims(p: Path) -> tuple[int, int]:
+        """(width, height) of a clip, or (0, 0) when ffprobe cannot decode it."""
         try:
             r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
                                 "-show_entries", "stream=width,height",
                                 "-of", "csv=p=0", str(p)],
                                capture_output=True, text=True, timeout=30)
             w, h = (int(float(x)) for x in r.stdout.strip().split(",")[:2])
-            if w and h:
-                a = w / h
-        except Exception as e:  # probe failed: assume 16:9, the renderer still plays it
-            log.warning("could not probe user clip %s (%s), assuming 16:9", p.name, e)
-        return {"kind": "video", "path": str(p), "source": "user", "ss": 0.0, "aspect": a}
+            return (w, h) if w and h else (0, 0)
+        except Exception as e:
+            log.warning("could not probe clip %s (%s)", p.name, e)
+            return (0, 0)
+
+    @staticmethod
+    def _user_video(p: Path) -> dict:
+        """A clip the creator committed: play it from the start; the renderer
+        loops it (stream_loop) when the narration shot is longer than the clip,
+        and frames narrow clips as a card over a blurred background, wide ones
+        full-screen, exactly like a stock clip."""
+        w, h = Fetcher._video_dims(p)
+        if not (w and h):  # corrupt file that slipped past the init check
+            w, h = 16, 9
+        return {"kind": "video", "path": str(p), "source": "user", "ss": 0.0, "aspect": w / h}
 
     def _providers(self, kind):
         enabled = self.cfg["visuals"]["providers"]
@@ -402,6 +417,10 @@ class Fetcher:
             for p in pages:
                 ii = (p.get("imageinfo") or [{}])[0]
                 meta = ii.get("extmetadata", {})
+                url = (ii.get("url") or "").split("?")[0]
+                if not url or url.rsplit(".", 1)[-1].lower() not in (
+                        "mp3", "ogg", "oga", "opus", "wav", "flac", "m4a", "aac"):
+                    continue  # .mid/.midi are MIDI scores, not recordings: ffmpeg cannot decode them
                 lic = (meta.get("LicenseShortName", {}).get("value") or "").lower()
                 dur = float(ii.get("duration") or 0)
                 if not ii.get("url") or not _lic_ok(lic):
