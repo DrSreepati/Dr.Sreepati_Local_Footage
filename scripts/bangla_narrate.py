@@ -1,26 +1,34 @@
-"""Full Bengali narration of data/bangla-narration.txt via Gemini TTS.
+"""Full Bengali narration of data/bangla-narration.txt via Gemini TTS. (v2)
 
-Reads the script text file from the repo, narrates it chunk by chunk with
-the chosen Gemini voice, and produces:
+What changed in v2 (feedback from the Dec 27 listening round):
+  * SPEED: the old instruction said "slowly" - the style is now "natural
+    flowing pace", which reads noticeably a touch faster (~0.9x feel).
+  * NO INSTRUCTION LEAK: tries the newer /v1beta/interactions TTS API
+    FIRST, where the style is passed as a speech_metadata annotation,
+    not as text - so there is no English instruction the voice can read
+    aloud by mistake. If that API is unavailable, it falls back to the
+    old generateContent call with a much shorter instruction.
+  * MULTIPLE VOICES IN ONE RUN: the VOICES env var accepts a comma-
+    separated list (workflow input); every voice gets its own folder.
+  * SRT: each voice folder gets narration.srt - chunk boundaries are
+    exact (measured from the audio), cues inside a chunk are split by
+    sentence and timed proportionally. Approximate, but very close for
+    steady narration; adjust any odd cue by hand after review.
 
-  narration-full.wav   the whole script in one file (chunks stitched with
-                       a natural pause between them)
-  chunk_01.wav ...     one file per chunk (useful later for scene sync
-                       and for re-running a single failed chunk)
-  chunks.txt           which text went into which chunk
-  README.txt
-
-Set the voice with the VOICE environment variable (the workflow asks for
-it as an input), default Charon. Every chunk is independent: a failed
-chunk is logged, skipped in the full file, and reported at the end, so a
-single API hiccup never destroys the whole run.
+Outputs per voice, in out/bangla-narration/<Voice>/:
+  narration-full.wav   whole script, chunks stitched with a natural pause
+  chunk_NN.wav ...     one file per chunk (scene-sync material)
+  narration.srt        timestamped Bengali subtitles
+  chunks.txt, README.txt
 """
 from __future__ import annotations
 
 import base64
+import io
 import logging
 import os
 import re
+import time
 import wave
 from pathlib import Path
 
@@ -30,18 +38,51 @@ ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "data" / "bangla-narration.txt"
 OUT = ROOT / "out" / "bangla-narration"
 
-CHUNK_MAX = 800     # characters per Gemini call (safe margin below limits)
-PAUSE_S = 0.6       # seconds of silence between chunks in the full file
-VOICE = os.environ.get("VOICE", "Charon").strip() or "Charon"
+CHUNK_MAX = 800     # characters per TTS call
+PAUSE_S = 0.6       # silence between chunks in the full file
+CUE_MAX = 80        # max characters per subtitle cue
+CALL_GAP_S = 3      # polite pause between API calls (free-tier quota)
 
-# Candidate models, newest first; the first that answers wins.
-GEMINI_MODELS = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-tts"]
-INSTRUCTION = ("Narrate the following Bengali passage slowly, calmly and deeply, "
-               "like a revered spiritual documentary narrator: ")
+DEFAULT_VOICES = "Despina, Gacrux, Rasalgethi, Vindemiatrix"
+KNOWN_VOICES = {
+    "Zephyr", "Puck", "Charon", "Kore", "Fenrir", "Leda", "Orus", "Aoede",
+    "Callirrhoe", "Autonoe", "Enceladus", "Iapetus", "Umbriel", "Algieba",
+    "Despina", "Erinome", "Algenib", "Rasalgethi", "Laomedeia", "Achernar",
+    "Alnilam", "Schedar", "Gacrux", "Pulcherrima", "Achird", "Zubenelgenubi",
+    "Vindemiatrix", "Sadachbia", "Sadaltager", "Sulafat",
+}
+
+# Newer API first (style as annotation, nothing to leak), then the old one.
+INTERACTIONS_MODELS = ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts"]
+STYLE = ("calm, deep, reverent spiritual documentary narration, "
+         "natural flowing pace")
+GEMINI_MODELS = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts",
+                 "gemini-2.5-flash-tts"]
+FALLBACK_INSTRUCTION = ("Read the following Bengali text aloud in a calm, "
+                        "deep, flowing spiritual documentary narration voice: ")
 
 log = logging.getLogger("bangla-narration")
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
+
+# ---------------------------------------------------------------- voices
+
+def parse_voices(raw: str) -> list[str]:
+    voices: list[str] = []
+    for v in (raw or "").split(","):
+        v = v.strip().title()
+        if v and v not in voices:
+            voices.append(v)
+    if not voices:
+        voices = [v.strip() for v in DEFAULT_VOICES.split(",")]
+    for v in voices:
+        if v not in KNOWN_VOICES:
+            log.warning("voice '%s' is not in the official 30-voice list - "
+                        "trying anyway", v)
+    return voices
+
+
+# ----------------------------------------------------------------- audio
 
 def _rate_from_mime(mime: str) -> int:
     rate = 24000
@@ -53,37 +94,105 @@ def _rate_from_mime(mime: str) -> int:
     return rate
 
 
-def gemini_pcm(key: str, text: str) -> tuple[bytes, int]:
-    """One Gemini TTS call with model fallback. Returns (pcm_bytes, rate)."""
+def _parse_audio(raw: bytes, mime: str = "") -> tuple[bytes, int, int, int]:
+    """Return (pcm, rate, channels, sample_width) from WAV or raw PCM."""
+    if raw[:4] == b"RIFF":
+        with wave.open(io.BytesIO(raw)) as w:
+            params = w.getparams()
+            return w.readframes(params.nframes), params.framerate, params.nchannels, params.sampwidth
+    return raw, _rate_from_mime(mime), 1, 2
+
+
+def _tts_interactions(key: str, text: str, voice: str) -> tuple[bytes, int, int, int]:
+    """Newer TTS API: style travels as an annotation, never as spoken text."""
     last = ""
-    for model in GEMINI_MODELS:
+    for model in INTERACTIONS_MODELS:
         r = requests.post(
-            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
-            params={"key": key},
-            json={"contents": [{"parts": [{"text": INSTRUCTION + text}]}],
-                  "generationConfig": {"responseModalities": ["AUDIO"],
-                                       "speechConfig": {"voiceConfig": {
-                                           "prebuiltVoiceConfig": {"voiceName": VOICE}}}}},
+            "https://generativelanguage.googleapis.com/v1beta/interactions",
+            headers={"x-goog-api-key": key},
+            json={"model": model,
+                  "input": [{"type": "user_input",
+                             "content": [{"type": "text", "text": text,
+                                          "annotations": [{"type": "speech_metadata",
+                                                           "style": STYLE}]}]}],
+                  "response_format": {"type": "audio"},
+                  "generation_config": {"speech_config": [{"voice": voice}]}},
             timeout=300)
         if r.status_code != 200:
-            last = f"{model}: HTTP {r.status_code} {r.text[:200]}"
+            last = f"interactions/{model}: HTTP {r.status_code} {r.text[:150]}"
             log.warning(last)
             continue
-        data = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
-        return base64.b64decode(data["data"]), _rate_from_mime(data.get("mimeType", ""))
+        data = None
+        for step in r.json().get("steps", []):
+            for c in step.get("content") or []:
+                if c.get("type") == "audio" and c.get("data"):
+                    data = c["data"]
+        if not data:
+            last = f"interactions/{model}: response had no audio block"
+            log.warning(last)
+            continue
+        return _parse_audio(base64.b64decode(data))
+    raise RuntimeError(last or "interactions API failed")
+
+
+def _tts_generate_content(key: str, text: str, voice: str) -> tuple[bytes, int, int, int]:
+    """Older API fallback, with a short instruction (less to leak)."""
+    last = ""
+    for model in GEMINI_MODELS:
+        for attempt in range(2):
+            r = requests.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+                params={"key": key},
+                json={"contents": [{"parts": [{"text": FALLBACK_INSTRUCTION + text}]}],
+                      "generationConfig": {"responseModalities": ["AUDIO"],
+                                           "speechConfig": {"voiceConfig": {
+                                               "prebuiltVoiceConfig": {"voiceName": voice}}}}},
+                timeout=300)
+            if r.status_code == 200:
+                data = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+                return _parse_audio(base64.b64decode(data["data"]),
+                                    data.get("mimeType", ""))
+            last = f"{model}: HTTP {r.status_code} {r.text[:150]}"
+            log.warning(last)
+            if r.status_code in (429, 500, 503) and attempt == 0:
+                log.info("transient error - waiting 30 s and retrying")
+                time.sleep(30)
+                continue
+            break
     raise RuntimeError(last or "no Gemini TTS model answered")
 
 
-def _write_wav(path: Path, pcm: bytes, rate: int) -> None:
+_interactions_broken = False
+
+
+def gemini_audio(key: str, text: str, voice: str) -> tuple[bytes, int, int, int]:
+    global _interactions_broken
+    if not _interactions_broken:
+        try:
+            return _tts_interactions(key, text, voice)
+        except Exception as e:
+            msg = str(e)
+            if re.search(r"HTTP 4\d\d", msg):
+                _interactions_broken = True  # permanent-looking: stop trying
+                log.warning("interactions API unavailable (%s) - using "
+                            "generateContent for the rest of this run", msg[:200])
+            else:
+                log.warning("interactions API hiccup (%s) - using "
+                            "generateContent for this chunk", msg[:200])
+    return _tts_generate_content(key, text, voice)
+
+
+def _write_wav(path: Path, pcm: bytes, rate: int, ch: int, width: int) -> None:
     with wave.open(str(path), "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
+        w.setnchannels(ch)
+        w.setsampwidth(width)
         w.setframerate(rate)
         w.writeframes(pcm)
 
 
+# ---------------------------------------------------------------- chunks
+
 def _sentences(paragraph: str) -> list[str]:
-    """Split a too-long paragraph at Bengali dadi (ред), keeping it attached."""
     out = []
     for seg in paragraph.split("ред"):
         seg = seg.strip()
@@ -93,7 +202,6 @@ def _sentences(paragraph: str) -> list[str]:
 
 
 def make_chunks(text: str) -> list[str]:
-    """Merge paragraphs into narration chunks of at most CHUNK_MAX chars."""
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     chunks: list[str] = []
     cur = ""
@@ -107,7 +215,7 @@ def make_chunks(text: str) -> list[str]:
     for para in paras:
         pieces = [para] if len(para) <= CHUNK_MAX else (_sentences(para) or [para])
         for piece in pieces:
-            while len(piece) > CHUNK_MAX:  # pathological single sentence
+            while len(piece) > CHUNK_MAX:
                 flush()
                 chunks.append(piece[:CHUNK_MAX])
                 piece = piece[CHUNK_MAX:]
@@ -124,6 +232,143 @@ def make_chunks(text: str) -> list[str]:
     return chunks
 
 
+# ------------------------------------------------------------------ srt
+
+def _cue_units(chunk: str) -> list[str]:
+    text = re.sub(r"\s+", " ", chunk.replace("\n", " ")).strip()
+    units: list[str] = []
+
+    def push(piece: str) -> None:
+        piece = piece.strip()
+        if not piece:
+            return
+        if units and len(units[-1]) + 1 + len(piece) <= CUE_MAX:
+            units[-1] = units[-1] + " " + piece
+        else:
+            units.append(piece)
+
+    for sent in text.split("ред"):
+        sent = sent.strip()
+        if not sent:
+            continue
+        sent += "ред"
+        while len(sent) > CUE_MAX:
+            cut = sent.rfind(" ", 1, CUE_MAX)
+            if cut <= 0:
+                cut = CUE_MAX
+            push(sent[:cut])
+            sent = sent[cut:]
+        push(sent)
+    return units
+
+
+def _fmt_ts(t: float) -> str:
+    ms = int(round(t * 1000))
+    h, ms = divmod(ms, 3600000)
+    m, ms = divmod(ms, 60000)
+    s, ms = divmod(ms, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def write_srt(segments: list[dict], path: Path) -> int:
+    """segments: [{'start': s, 'dur': s, 'text': chunk_text}] in order."""
+    cues = []
+    for seg in segments:
+        units = _cue_units(seg["text"])
+        total = sum(len(u) for u in units) or 1
+        t = seg["start"]
+        for u in units:
+            d = seg["dur"] * len(u) / total
+            cues.append((t, t + d, u))
+            t += d
+    with open(path, "w", encoding="utf-8") as f:
+        for i, (a, b, u) in enumerate(cues, start=1):
+            f.write(f"{i}\n{_fmt_ts(a)} --> {_fmt_ts(b)}\n{u}\n\n")
+    return len(cues)
+
+
+# ----------------------------------------------------------------- main
+
+def narrate_voice(key: str, voice: str, chunks: list[str]) -> bool:
+    outv = OUT / voice
+    outv.mkdir(parents=True, exist_ok=True)
+    parts: list[dict] = []
+    fails: list[str] = []
+    for i, chunk in enumerate(chunks, start=1):
+        no = f"{i:02d}"
+        try:
+            pcm, rate, ch, width = gemini_audio(key, chunk, voice)
+        except Exception as e:
+            log.warning("[%s] chunk %s FAILED (%s)", voice, no, str(e)[:300])
+            fails.append(no)
+            continue
+        _write_wav(outv / f"chunk_{no}.wav", pcm, rate, ch, width)
+        parts.append({"no": no, "pcm": pcm, "rate": rate, "ch": ch,
+                      "width": width, "dur": len(pcm) / (rate * ch * width),
+                      "text": chunk})
+        log.info("[%s] chunk %s/%d done (%.1fs audio)", voice, no,
+                 len(chunks), parts[-1]["dur"])
+        time.sleep(CALL_GAP_S)
+
+    if not parts:
+        log.error("[%s] every chunk failed - check the log above", voice)
+        return False
+
+    # stitched full file + segment timeline (pause between chunks)
+    uniform = len({(p["rate"], p["ch"], p["width"]) for p in parts}) == 1
+    rate = parts[0]["rate"]
+    full = outv / "narration-full.wav"
+    if uniform:
+        silence = b"\x00" * int(rate * parts[0]["ch"] * parts[0]["width"] * PAUSE_S)
+        with wave.open(str(full), "wb") as w:
+            w.setnchannels(parts[0]["ch"])
+            w.setsampwidth(parts[0]["width"])
+            w.setframerate(rate)
+            for i, p in enumerate(parts):
+                if i:
+                    p["start"] = prev_end + PAUSE_S
+                    w.writeframes(silence)
+                else:
+                    p["start"] = 0.0
+                w.writeframes(p["pcm"])
+                prev_end = p["start"] + p["dur"]
+        total = prev_end
+        log.info("[%s] wrote narration-full.wav (%.1fs = %.1f min)", voice,
+                 total, total / 60)
+    else:
+        log.warning("[%s] chunks differ in sample format - full file skipped; "
+                    "use chunk_*.wav", voice)
+        t = 0.0
+        for i, p in enumerate(parts):
+            p["start"] = t
+            t += p["dur"] + (PAUSE_S if i else 0.0)
+        total = t
+
+    ncues = write_srt(parts, outv / "narration.srt")
+    log.info("[%s] wrote narration.srt (%d cues)", voice, ncues)
+
+    with open(outv / "chunks.txt", "w", encoding="utf-8") as f:
+        for i in range(1, len(chunks) + 1):
+            mark = "OK " if f"{i:02d}" not in fails else "FAIL"
+            head = re.sub(r"\s+", " ", chunks[i - 1])[:60]
+            f.write(f"[{mark}] chunk_{i:02d}: {head}...\n")
+    (outv / "README.txt").write_text(
+        f"BANGLA NARRATION - voice {voice}\n"
+        f"Source: data/bangla-narration.txt\n"
+        f"Chunks: {len(chunks)} (failed: {', '.join(fails) or 'none'})\n"
+        f"Full length: {total / 60:.1f} min\n\n"
+        f"narration-full.wav = whole script in one file.\n"
+        f"chunk_NN.wav = per-chunk audio; chunks.txt maps text to chunks.\n"
+        f"narration.srt = Bengali subtitles. Chunk boundaries are exact;\n"
+        f"cues inside a chunk are proportional estimates - review and\n"
+        f"nudge any odd timestamp by hand before burning subtitles in.\n",
+        encoding="utf-8")
+    if fails:
+        log.warning("[%s] failed chunks: %s (full file has a gap there)",
+                    voice, ", ".join(fails))
+    return True
+
+
 def main() -> int:
     key = os.environ.get("GEMINI_API_KEY")
     if not key:
@@ -133,66 +378,22 @@ def main() -> int:
         log.error("missing %s - create it in the repo and paste the script text", SRC)
         return 1
 
+    voices = parse_voices(os.environ.get("VOICES") or DEFAULT_VOICES)
     text = SRC.read_text(encoding="utf-8").strip()
     chunks = make_chunks(text)
-    log.info("voice=%s, %d chars -> %d chunks (max %d chars)", VOICE, len(text), len(chunks), CHUNK_MAX)
+    log.info("voices: %s | %d chars -> %d chunks (max %d chars)",
+             ", ".join(voices), len(text), len(chunks), CHUNK_MAX)
     OUT.mkdir(parents=True, exist_ok=True)
 
-    parts: list[tuple[str, bytes, int]] = []   # (chunk_no, pcm, rate)
-    fails: list[str] = []
-    for i, chunk in enumerate(chunks, start=1):
-        no = f"{i:02d}"
-        try:
-            pcm, rate = gemini_pcm(key, chunk)
-        except Exception as e:
-            log.warning("chunk %s FAILED (%s)", no, str(e)[:300])
-            fails.append(no)
-            continue
-        _write_wav(OUT / f"chunk_{no}.wav", pcm, rate)
-        parts.append((no, pcm, rate))
-        log.info("chunk %s/%d done (%.1fs audio)", no, len(chunks), len(pcm) / 2 / rate)
-
-    if not parts:
-        log.error("no chunk succeeded - check the log above")
+    ok_voices = []
+    for voice in voices:
+        log.info("=== narrating with %s ===", voice)
+        if narrate_voice(key, voice, chunks):
+            ok_voices.append(voice)
+    if not ok_voices:
+        log.error("no voice produced audio - check the log above")
         return 1
-
-    # Stitch the full narration, with a pause between chunks.
-    rates = {r for _, _, r in parts}
-    full = OUT / "narration-full.wav"
-    if len(rates) == 1:
-        rate = rates.pop()
-        silence = b"\x00" * (2 * int(rate * PAUSE_S))
-        with wave.open(str(full), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(rate)
-            for i, (no, pcm, _r) in enumerate(parts):
-                if i:
-                    w.writeframes(silence)
-                w.writeframes(pcm)
-        log.info("wrote narration-full.wav (%d chunks, voice %s)", len(parts), VOICE)
-    else:
-        log.warning("chunks have different sample rates %s - skipped stitching; "
-                    "use the chunk_*.wav files", sorted(rates))
-
-    with open(OUT / "chunks.txt", "w", encoding="utf-8") as f:
-        for i, chunk in enumerate(chunks, start=1):
-            mark = "OK " if f"{i:02d}" not in fails else "FAIL"
-            head = re.sub(r"\s+", " ", chunk)[:60]
-            f.write(f"[{mark}] chunk_{i:02d}: {head}...\n")
-
-    (OUT / "README.txt").write_text(
-        f"BANGLA NARRATION\n=================\nVoice: {VOICE}\n"
-        f"Source: data/bangla-narration.txt\n"
-        f"Chunks: {len(chunks)} (failed: {', '.join(fails) or 'none'})\n\n"
-        f"narration-full.wav = whole script in one file.\n"
-        f"chunk_NN.wav = one file per chunk; chunks.txt shows which text is where.\n"
-        f"If a chunk failed, re-run the workflow - Gemini is charged per call,\n"
-        f"so re-running only costs the calls actually made.\n", encoding="utf-8")
-
-    if fails:
-        log.warning("failed chunks: %s (full file has a gap there)", ", ".join(fails))
-    log.info("narration ready in %s", OUT)
+    log.info("done: %s", ", ".join(ok_voices))
     return 0
 
 
