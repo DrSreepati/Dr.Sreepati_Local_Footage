@@ -157,6 +157,17 @@ def main():
     mark("voice")
     log.info("narration: %.1f min", total / 60)
 
+    # audio-only run (workflow checkbox): no video, just narration + subtitles
+    if os.environ.get("AUDIO_ONLY", "").strip().lower() in ("1", "true", "yes"):
+        _save_srt(out, segments, sentences)
+        (out / "title.txt").write_text(idea["title"], encoding="utf-8")
+        result = {"audio_only": True, "title": idea["title"], "video_id": None,
+                  "duration_min": round(total / 60, 1), "stage_seconds": _T["stages"], "out_dir": str(out)}
+        (out / "result.json").write_text(json.dumps(result, indent=1))
+        print(json.dumps(result, indent=1))
+        log.info("AUDIO_ONLY: narration.wav + subtitles.srt written, video skipped")
+        return
+
     # 8. visual plan
     if "visual_plan" not in st:
         st["visual_plan"] = agents.plan_visuals(llm, cfg, segments, [d for _, d in timings], corpus, idea)
@@ -194,7 +205,7 @@ def main():
             job = {"out": str(out / "shots" / f"{i:04d}.mp4"), "frames": seg_frames, "shots": [], "keywords": []}
             if seg["type"] == "quote":
                 v = corpus.get(seg["verse"])
-                asset = fetch.fetch(dict(shots[0], source="ai" if shots[0].get("source") == "ai" else "art"), seg_frames / FPS)
+                asset = fetch.fetch(dict(shots[0], source="ai" if shots[0].get("source") == "ai" else "art"), seg_frames / FPS, user_image=False)
                 if asset["kind"] != "image":  # quote cards need a still background
                     asset = fetch._placeholder(shots[0], 0)
                 job["shots"] = [{**asset, "frames": seg_frames}]
@@ -271,18 +282,7 @@ def main():
     (out / "tags.txt").write_text(", ".join(tags))
 
     # sentence-level subtitles (SRT); review/edit before publishing
-    subs = [(s, d, text) for i in range(len(segments))
-            for s, d, text in (sentences[i] if i < len(sentences) else [])]
-    if subs:
-        def _srt_ts(x: float) -> str:
-            h, rem = divmod(int(x), 3600)
-            m, s = divmod(rem, 60)
-            return f"{h:02d}:{m:02d}:{s:02d},{round((x - int(x)) * 1000):03d}"
-        srt_lines = []
-        for n, (s, d, text) in enumerate(subs, 1):
-            srt_lines += [str(n), f"{_srt_ts(s)} --> {_srt_ts(s + d)}", text, ""]
-        (out / "subtitles.srt").write_text("\n".join(srt_lines), encoding="utf-8")
-        log.info("subtitles: %d cues written", len(subs))
+    _save_srt(out, segments, sentences)
 
     # 13. upload (private)
     if not args.no_upload and "video_id" not in st:
@@ -302,6 +302,25 @@ def main():
               "critic_scores": [c.get("overall") for c in st.data.get("critiques", [])], "out_dir": str(out)}
     (out / "result.json").write_text(json.dumps(result, indent=1))
     print(json.dumps(result, indent=1))
+
+
+def _save_srt(out, segments, sentences) -> None:
+    """Sentence-level subtitles (SRT); review/edit before publishing."""
+    subs = [(s, d, text) for i in range(len(segments))
+            for s, d, text in (sentences[i] if i < len(sentences) else [])]
+    if not subs:
+        return
+
+    def _srt_ts(x: float) -> str:
+        h, rem = divmod(int(x), 3600)
+        m, s = divmod(rem, 60)
+        return f"{h:02d}:{m:02d}:{s:02d},{round((x - int(x)) * 1000):03d}"
+
+    srt_lines = []
+    for n, (s, d, text) in enumerate(subs, 1):
+        srt_lines += [str(n), f"{_srt_ts(s)} --> {_srt_ts(s + d)}", text, ""]
+    (out / "subtitles.srt").write_text("\n".join(srt_lines), encoding="utf-8")
+    log.info("subtitles: %d cues written", len(subs))
 
 
 def _consume_user_file(p: Path):
