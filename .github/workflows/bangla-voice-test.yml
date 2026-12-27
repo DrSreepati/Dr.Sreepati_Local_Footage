@@ -1,0 +1,43 @@
+name: Bangla voice test
+
+# Manual only: generates narration samples (Gemini / Sarvam / Edge) with ONE
+# Bengali paragraph so the creator can listen and choose the Bangla engine.
+# No video, no AI-image quota, no YouTube - safe to run any day.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bangla-voice-test
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the two dependencies
+        run: pip install requests edge-tts
+
+      - name: Generate samples
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          SARVAM_API_KEY: ${{ secrets.SARVAM_API_KEY }}
+        run: python scripts/bangla_voice_test.py
+
+      - name: Upload samples
+        uses: actions/upload-artifact@v4
+        with:
+          name: bangla-voices
+          path: out/bangla-voices/
+          retention-days: 7
+          if-no-files-found: error
