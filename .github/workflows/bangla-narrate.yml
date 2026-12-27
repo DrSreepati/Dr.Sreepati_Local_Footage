@@ -1,0 +1,39 @@
+name: Bangla narration
+
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: "Gemini voice name (Charon, Kore, Sadaltager, Sulafat, ...)"
+        required: false
+        default: "Charon"
+
+permissions:
+  contents: read
+
+jobs:
+  narrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests
+
+      - name: Generate narration
+        run: python scripts/bangla_narrate.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          VOICE: ${{ github.event.inputs.voice }}
+
+      - name: Upload narration
+        uses: actions/upload-artifact@v4
+        with:
+          name: bangla-narration
+          path: out/bangla-narration/
+          retention-days: 7
