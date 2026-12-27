@@ -43,9 +43,10 @@ TEXT = (
 GEMINI_VOICES = {"female": "Kore", "male": "Charon"}
 GEMINI_MODELS = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts", "gemini-2.5-flash-tts"]
 
-# Sarvam Bulbul speaker candidates: the first voice+language pair that works wins.
-SARVAM_SPEAKERS = {"female": ["anushka", "meera", "vidya"],
-                   "male": ["abhilash", "arya", "karun"]}
+# Sarvam Bulbul v3 speaker candidates (docs.sarvam.ai, Dec 2026): the first
+# voice that works wins. The *_bn_* personas are Bengali-tuned, so they go first.
+SARVAM_SPEAKERS = {"female": ["roopa_bn_conversational", "rupali", "kavitha"],
+                   "male": ["arnab_bn_conversation", "anand", "shubh"]}
 
 # Microsoft's Bangladeshi Bengali neural voices (the known-good fallback).
 EDGE_VOICES = {"male": "bn-BD-PradeepNeural", "female": "bn-BD-NabanitaNeural"}
@@ -91,13 +92,15 @@ def gemini_sample(key: str, voice: str, path: Path) -> None:
 
 
 def sarvam_sample(key: str, speakers: list[str], stem: Path) -> None:
-    """Sarvam Bulbul: header style and speaker support vary, so try in order."""
+    """Sarvam Bulbul (docs.sarvam.ai, Dec 2026): header style and speaker
+    support vary, so try in order. Current REST API: POST /text-to-speech
+    (no /v1 prefix; the old /v1/text-to-speech returns 404)."""
     last = ""
     for speaker in speakers:
-        body = {"inputs": [TEXT], "target_language_code": "bn-IN", "speaker": speaker,
-                "speech_options": {"speed": 1.0}, "model": "bulbul:v2"}
+        body = {"text": TEXT, "language_code": "bn-IN", "speaker": speaker,
+                "pace": 0.9, "model": "bulbul:v3"}
         for headers in ({"api-subscription-key": key}, {"Authorization": f"Bearer {key}"}):
-            r = requests.post("https://api.sarvam.ai/v1/text-to-speech",
+            r = requests.post("https://api.sarvam.ai/text-to-speech",
                               json=body, headers=headers, timeout=120)
             if r.status_code == 200:
                 audio = base64.b64decode(r.json()["audios"][0])
