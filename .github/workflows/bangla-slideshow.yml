@@ -1,0 +1,70 @@
+# v2 (Dec 30, 2026) - NEW INPUT stock_keywords: auto-download stock clips from
+# Pexels/Pixabay into EMPTY slide slots at render time (local files always win).
+# Format: "02: Ganga river, 05: temple bells" (slot number: search keyword).
+# v1: slide-based Bengali video: narration + PNG slides + stock clips + subtitles.
+name: Bangla slideshow video
+
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: "Gemini voice for the narration (single voice)"
+        required: false
+        default: "Despina"
+      burn_subtitles:
+        description: "Burn Bengali subtitles into the video"
+        required: false
+        default: "yes"
+        type: choice
+        options: ["yes", "no"]
+      stock_keywords:
+        description: "Empty slots to auto-fill with stock clips: '02: Ganga river, 05: temple'. Local files in data/slides/ always win."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Bengali fonts (subtitles) and check ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-core fontconfig
+          ffmpeg -version | head -1
+          echo "Bengali fonts:"; fc-list | grep -i bengali | head -3 || echo "WARNING: no Bengali font found"
+
+      - name: Install Python dependencies
+        run: pip install requests
+
+      - name: Build slideshow video
+        run: python scripts/bangla_slideshow.py
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+          VOICES: ${{ github.event.inputs.voice }}
+          BURN_SUBS: ${{ github.event.inputs.burn_subtitles }}
+          STOCK_KEYWORDS: ${{ github.event.inputs.stock_keywords }}
+
+      - name: Upload video
+        uses: actions/upload-artifact@v4
+        with:
+          name: bangla-slideshow
+          path: |
+            out/bangla-video/bangla-slideshow-*.mp4
+            out/bangla-video/narration.srt
+            out/bangla-video/slides.txt
+            out/bangla-video/stock-credits.txt
+            out/bangla-narration/
+          retention-days: 7
+          if-no-files-found: error
