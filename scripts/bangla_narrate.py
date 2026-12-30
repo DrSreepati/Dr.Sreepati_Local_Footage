@@ -1,4 +1,12 @@
-"""Full Bengali narration of data/bangla-narration.txt via Gemini TTS. (v2)
+"""Full Bengali narration of data/bangla-narration.txt via Gemini TTS. (v3)
+
+What changed in v3 (slideshow-video support):
+  * MARKERS: a paragraph that is just [[4]] is treated as "slide 4 changes
+    here". It is NOT narrated; bangla_slideshow.py uses it to sync slides.
+  * paragraphs.txt: each voice folder now records the start time of every
+    paragraph (chunk boundaries exact, inside a chunk proportional), which
+    the slideshow script converts into slide change times.
+  Everything else (multi-voice, SRT, speed, no-leak API) is unchanged from v2.
 
 What changed in v2 (feedback from the Dec 27 listening round):
   * SPEED: the old instruction said "slowly" - the style is now "natural
@@ -201,35 +209,76 @@ def _sentences(paragraph: str) -> list[str]:
     return out
 
 
-def make_chunks(text: str) -> list[str]:
+def parse_marked_text(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """Split out [[N]] slide-marker paragraphs.
+
+    A block that is only [[4]] means "slide 4 starts here" and is removed
+    from the narrated text. Returns (clean_text, markers) where markers is
+    a list of (slide_number, paragraph_index); paragraph_index refers to
+    the CLEAN text's paragraph numbering (see paragraphs.txt).
+    """
+    blocks = re.split(r"\n\s*\n", text.strip())
+    clean: list[str] = []
+    markers: list[tuple[int, int]] = []
+    pending: list[int] = []
+    for b in blocks:
+        m = re.fullmatch(r"\s*\[\[(\d+)\]\]\s*", b)
+        if m:
+            pending.append(int(m.group(1)))
+            continue
+        b = b.strip()
+        if not b:
+            continue
+        pi = len(clean)
+        clean.append(b)
+        for n in pending:
+            markers.append((n, pi))
+        pending.clear()
+    return "\n\n".join(clean), markers
+
+
+def make_chunks(text: str):
+    """Split clean text into narration chunks.
+
+    Returns (chunks, chunk_pieces, paras):
+      chunks       list of chunk texts (max CHUNK_MAX chars each)
+      chunk_pieces parallel list; per chunk a list of
+                   (paragraph_index, char_offset_in_chunk, piece_len)
+      paras        the clean text's paragraphs, in order
+    """
     paras = [p.strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
     chunks: list[str] = []
+    chunk_pieces: list[list[tuple[int, int, int]]] = []
     cur = ""
+    pieces: list[tuple[int, int, int]] = []
 
     def flush() -> None:
-        nonlocal cur
+        nonlocal cur, pieces
         if cur:
             chunks.append(cur.strip())
-            cur = ""
+            chunk_pieces.append(pieces)
+            cur, pieces = "", []
 
-    for para in paras:
-        pieces = [para] if len(para) <= CHUNK_MAX else (_sentences(para) or [para])
-        for piece in pieces:
+    for pi, para in enumerate(paras):
+        parts = [para] if len(para) <= CHUNK_MAX else (_sentences(para) or [para])
+        for piece in parts:
             while len(piece) > CHUNK_MAX:
                 flush()
                 chunks.append(piece[:CHUNK_MAX])
+                chunk_pieces.append([(pi, 0, CHUNK_MAX)])
                 piece = piece[CHUNK_MAX:]
             if not piece:
                 continue
             if not cur:
-                cur = piece
+                cur, pieces = piece, [(pi, 0, len(piece))]
             elif len(cur) + 1 + len(piece) <= CHUNK_MAX:
+                pieces.append((pi, len(cur) + 1, len(piece)))
                 cur += "\n" + piece
             else:
                 flush()
-                cur = piece
+                cur, pieces = piece, [(pi, 0, len(piece))]
     flush()
-    return chunks
+    return chunks, chunk_pieces, paras
 
 
 # ------------------------------------------------------------------ srt
@@ -289,7 +338,9 @@ def write_srt(segments: list[dict], path: Path) -> int:
 
 # ----------------------------------------------------------------- main
 
-def narrate_voice(key: str, voice: str, chunks: list[str]) -> bool:
+def narrate_voice(key: str, voice: str, chunks: list[str],
+                  chunk_pieces: list | None = None,
+                  paras: list[str] | None = None) -> bool:
     outv = OUT / voice
     outv.mkdir(parents=True, exist_ok=True)
     parts: list[dict] = []
@@ -303,7 +354,7 @@ def narrate_voice(key: str, voice: str, chunks: list[str]) -> bool:
             fails.append(no)
             continue
         _write_wav(outv / f"chunk_{no}.wav", pcm, rate, ch, width)
-        parts.append({"no": no, "pcm": pcm, "rate": rate, "ch": ch,
+        parts.append({"no": no, "ci": i - 1, "pcm": pcm, "rate": rate, "ch": ch,
                       "width": width, "dur": len(pcm) / (rate * ch * width),
                       "text": chunk})
         log.info("[%s] chunk %s/%d done (%.1fs audio)", voice, no,
@@ -347,6 +398,21 @@ def narrate_voice(key: str, voice: str, chunks: list[str]) -> bool:
     ncues = write_srt(parts, outv / "narration.srt")
     log.info("[%s] wrote narration.srt (%d cues)", voice, ncues)
 
+    # paragraph start times (slide-sync material for bangla_slideshow.py)
+    if chunk_pieces is not None and paras is not None:
+        para_start: dict[int, float] = {}
+        for p in parts:
+            clen = max(1, len(p["text"]))
+            for pi, off, _plen in chunk_pieces[p["ci"]]:
+                t = p["start"] + p["dur"] * off / clen
+                if pi not in para_start or t < para_start[pi]:
+                    para_start[pi] = t
+        with open(outv / "paragraphs.txt", "w", encoding="utf-8") as f:
+            for pi, para in enumerate(paras):
+                prev = re.sub(r"\s+", " ", para)[:40]
+                f.write(f"{pi}\t{para_start.get(pi, 0.0):.3f}\t{prev}\n")
+        log.info("[%s] wrote paragraphs.txt (%d paragraphs)", voice, len(paras))
+
     with open(outv / "chunks.txt", "w", encoding="utf-8") as f:
         for i in range(1, len(chunks) + 1):
             mark = "OK " if f"{i:02d}" not in fails else "FAIL"
@@ -379,8 +445,8 @@ def main() -> int:
         return 1
 
     voices = parse_voices(os.environ.get("VOICES") or DEFAULT_VOICES)
-    text = SRC.read_text(encoding="utf-8").strip()
-    chunks = make_chunks(text)
+    text, _markers = parse_marked_text(SRC.read_text(encoding="utf-8"))
+    chunks, chunk_pieces, paras = make_chunks(text)
     log.info("voices: %s | %d chars -> %d chunks (max %d chars)",
              ", ".join(voices), len(text), len(chunks), CHUNK_MAX)
     OUT.mkdir(parents=True, exist_ok=True)
@@ -388,7 +454,7 @@ def main() -> int:
     ok_voices = []
     for voice in voices:
         log.info("=== narrating with %s ===", voice)
-        if narrate_voice(key, voice, chunks):
+        if narrate_voice(key, voice, chunks, chunk_pieces, paras):
             ok_voices.append(voice)
     if not ok_voices:
         log.error("no voice produced audio - check the log above")
