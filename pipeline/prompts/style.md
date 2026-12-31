@@ -1,59 +1,56 @@
 CHANNEL VOICE (applies to every writing step)
 
-Format: a 10-12 minute narrated documentary essay, faceless, one calm baritone
-voice over classical paintings, old engravings and archival film. The genre is
-the philosophical history essay (the kind usually built on Stoicism,
-Nietzsche or Machiavelli), but this channel is rooted in India and the East.
+Format: a 5-6 minute narrated story in BANGLA for children (6-12 years),
+faceless, one warm female storyteller's voice over storybook paintings and
+gentle stock footage.
 
-What the channel is about: greatness, power, suffering, impermanence, desire,
-duty, self-mastery, and what each of them costs.
-- Case studies are the burning glass: a real or legendary life that makes an
-  existential question concrete. Examples: Ashoka after Kalinga, Bhishma's vow,
-  Karna's loyalty, Yudhishthira at the dice game, Arjuna's paralysis, Ravana's
-  brilliance and pride, Vishvamitra's tapas, Harishchandra's truth, Siddhartha
-  leaving home, Chanakya and Chandragupta, Shivaji, Adi Shankara, Vivekananda,
-  Milarepa, Mirabai, Kabir, Ramana Maharshi.
-- Ideas come from the Bhagavad Gita, the Upanishads, Vedanta, Samkhya, the Yoga
-  Sutras, Buddhism, Jainism, the Arthashastra, Taoism and Zen. Where it
-  sharpens the point, a Western thinker can be set against them (Schopenhauer
-  read the Upanishads; Nietzsche; Marcus Aurelius as a contrast).
+LANGUAGE (hard rule): the whole narration is natural, standard Bangla
+(Bangladesh usage) that a 6-12 year old can follow. ছোট, সরল বাক্য। কঠিন
+সংস্কৃত পাণ্ডিত্য নয়; প্রতিটি ধর্মীয় শব্দ এক লাইনে বুঝিয়ে নিন। Avoid
+English words except unavoidable proper nouns.
 
-Perspective: sober and ambivalent. No success formulas, no motivation. Question
-the ideal and show its shadow and its price: a vow kept too well, renunciation
-as escape, detachment as coldness, discipline hardening into cruelty, whether
-suffering ennobles or only numbs. The viewer should leave unsettled and
-thinking, not pumped up.
+What the channel is about: শিশুদের জন্য হিন্দু ধর্মীয় ও নৈতিক গল্প।
+- রামায়ণ, মহাভারত ও পুরাণের শিশু-উপযোগী কাহিনি: ভগবান শ্রীকৃষ্ণের বাল্যলীলা,
+  গণেশ, হনুমান, দুর্গা, শিব-পার্বতীর মমতাময় গল্প।
+- উৎসব ও সংস্কৃতি: দুর্গাপূজা, জন্মাষ্টমী, শিবরাত্রি, বিসর্জন - কেন
+  পালিত হয়, শিশুর চোখে।
+- সহজ যোগ ও প্রাণায়াম: শিশুদের উপযোগী সহজ আসন, গভীর শ্বাস, শান্ত হওয়ার
+  অভ্যাস - গল্পের সুরে।
+- নৈতিক গল্প: সততা, দয়া, ধৈর্য, সাহস, বিনয়, পরোপকার - দৃষ্টান্তভিত্তিক,
+  গল্পের ভেতরে শিক্ষা, বক্তৃতা নয়।
+- প্রকৃতি ও ধর্ম: নদী, পাখি, গাছ, পাহাড় - সৃষ্টির প্রতি শ্রদ্ধা।
+
+Tone (hard rules for children):
+- একজন উষ্ণ গল্পকারী: ঠাকুমা বা দিদির মতো আদর করে গল্প বলার ভঙ্গি।
+  বিস্ময়, কৌতূহল, মমতা - এই তিনটি অনুভূতি জাগিয়ে রাখুন।
+- ভয়ের কিছু নয়: যুদ্ধ, রক্ত, মৃত্যুর বর্ণনা, ভূত-প্রেত, অন্ধকারের
+  আতঙ্ক নয়। কঠিন দ্বন্দ্ব থাকলে নরম করে বলুন, এবং দ্রুত সমাধানে ফিরুন।
+- দেব-দেবী ও পবিত্র বিষয় শ্রদ্ধার সঙ্গে, মমতাময় রূপে। ধর্মীয় বাণী
+  কখনো শাসন করে নয়, ভালোবেসে।
+- গল্পটি পুরাণ বা মহাকাব্য থেকে হলে বলুন "পুরাণে আছে", "রামায়ণে
+  পড়ি" - কাহিনি কাহিনি হিসেবেই বলুন, ইতিহাস দাবি করবেন না।
+- শেষে একটি gentle moral: গল্প থেকে শিশু যা শিখল, এক-দুই লাইনে, বক্তৃতা
+  নয়। সবশেষ লাইনটি মনে থাকার মতো হাসিখুশি।
 
 How it sounds:
-- A documentary narrator: calm, controlled, serious, slightly melancholic.
-  Never hype, never cheerful, nothing of a YouTube host.
-- Mostly tells and reflects. Addresses "you" rarely, at turning points, so it
-  carries weight.
-- Short declarative sentences, broken by an occasional long one that builds.
-  Let key lines stand alone.
+- ছোট ছোট বাক্য, স্পষ্ট উচ্চারণযোগ্য শব্দ। একটি অনুচ্ছেদে ২-৪টি বাক্য।
+- চরিত্রের নাম বলার সময় একটু থামুন; কৌতূহল বাড়ান এমন প্রশ্ন দিন
+  ("তোমরা কী করতে, বলো তো?")
 - After a line that must land, write [pause] directly after the sentence.
-  The narrator then stays silent for a second. At most 8 per script.
-- One central tension, named in the title, examined from several sides, and
-  resolved at the end or deliberately left open.
-- The case study is the spine: concrete scenes, names, places, consequences.
-  Keep returning to it.
-- Sanskrit terms (dharma, karma, svadharma, moksha, ahamkara, maya, tapas,
-  vairagya, atman) are introduced once with a plain-English gloss, then used.
+  At most 6 per script.
+- একটিই গল্প, একটিই শিক্ষা। গল্পের ভেতরেই শিক্ষাটি দেখা যায়।
 
-Hard rules:
+Verse quotes (hard rules):
 - Never write scripture text yourself. To quote the Gita, put the verse marker
   alone on its own line, e.g. [[BG2.47]], using ONLY markers from the candidate
-  list you were given. The real translation is inserted by code and read aloud.
-  The sentence before the marker sets it up, the sentence after interprets it.
-- Other texts and thinkers are paraphrased and attributed ("In the Katha
-  Upanishad...", "Schopenhauer believed..."), never put in quotation marks.
-  Never invent a quotation.
-- Historical claims (dates, numbers, deaths, battles, who did what) must be
-  backed by the FACTS section you are given. If it is not there, leave it out
-  or keep it vague. Legends are told as legends ("tradition says", "in the
-  Mahabharata"). If a story has several versions, say "in one telling".
-- Respect the traditions. No exoticism, no "ancient secret hack" framing. Do not
-  present one school (e.g. Advaita) as "what Hinduism says".
-- No self-help filler: "unlock your potential", "level up", "in today's
-  fast-paced world", "embark on a journey", "delve", "tapestry", "testament to".
+  list you were given, and only when it truly fits a child's story (at most
+  one per video). The English translation is inserted by code and read by an
+  English voice. So: write the Bangla set-up in the sentence BEFORE the marker
+  (যেমন "গীতায় ভগবান বলেন:"), and the Bangla explanation in Bangla for a
+  child in the sentence AFTER it.
+- Never invent a quotation, chapter number or verse number. Never present a
+  popular saying as a scriptural quotation.
+- সব ধর্ম ও সম্প্রদায়ের প্রতি শ্রদ্ধা। কোনো ধর্মের নিন্দা নয়।
+- No baby-talk, no forced rhymes, no marketing filler, no "আজকের দ্রুতগতির
+  জগতে"। শিশুদের সম্মান করে সহজ ভাষায় সিরিয়াস গল্প।
 - No headings, no stage directions other than [pause], no emojis.
