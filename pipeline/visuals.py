@@ -101,12 +101,16 @@ class Fetcher:
         self._ai_errors = 0
 
         # pictures and video clips the creator committed under data/user-images/
-        # take over every planned visual (except verse-card backgrounds), in filename order
+        # take over every planned visual (except verse-card backgrounds), in filename order.
+        # visuals.user_images: false in config.yaml switches this OFF: the pipeline
+        # then plans topic-matched pictures itself (ai / stock / art) and the
+        # clips in data/user-images/ are simply ignored (kept for later use).
         udir = ROOT / "data" / "user-images"
+        use_user = bool(self.cfg["visuals"].get("user_images", True))
         self.user_images = (sorted(p for p in udir.glob("*")
                                    if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp",
                                                            ".mp4", ".m4v", ".webm", ".mov"))
-                            if udir.is_dir() else [])
+                            if use_user and udir.is_dir() else [])
         self._user_i = 0
         if self.user_images:
             ok = []
